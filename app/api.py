@@ -95,14 +95,18 @@ def run_benchmark(request: BenchmarkRequest) -> dict:
     )
     nodes, tasks = generate_benchmark(bench_config)
     results = []
+    replay_started = time.perf_counter()
     for policy in request.policies:
+        started = time.perf_counter()
         result = simulate(policy, nodes, tasks)
         results.append(
             {
                 "policy": result.policy,
                 "metrics": asdict(result.metrics),
+                "elapsed_ms": round((time.perf_counter() - started) * 1000, 2),
             }
         )
+    elapsed_ms = round((time.perf_counter() - replay_started) * 1000, 2)
     return {
         "config": {
             "n_tasks": request.n_tasks,
@@ -114,6 +118,7 @@ def run_benchmark(request: BenchmarkRequest) -> dict:
             "training_duration": [request.training_min, request.training_max],
             "eval_duration": [request.eval_min, request.eval_max],
         },
+        "elapsed_ms": elapsed_ms,
         "results": results,
     }
 

@@ -40,6 +40,7 @@ class TaskSchedule:
     start_time: float
     end_time: float
     queue_time: float
+    reserved: bool = False
 
 
 @dataclass(slots=True)
@@ -166,6 +167,7 @@ class _Engine:
             start_time=start,
             end_time=end,
             queue_time=max(0.0, start - task.arrival_time),
+            reserved=mode == "reserve",
         )
         for gpu in gpu_indices:
             self.gpu_busy[node_id][gpu].append((start, end, task.task_id))

@@ -13,7 +13,7 @@ from app.scheduler import (
 from app.simulation import BenchmarkConfig, five_task_scenario, generate_benchmark
 
 
-def test_five_task_fifo_matches_resume():
+def test_five_task_fifo_blocks_small_jobs():
     nodes, tasks = five_task_scenario()
     result = simulate(Policy.FIFO, nodes, tasks)
     start = {task.task_id: task.start_time for task in result.tasks}
@@ -21,6 +21,7 @@ def test_five_task_fifo_matches_resume():
     assert start["D"] == 35
     assert start["E"] == 35
     assert result.metrics.p95_queue == 33
+    assert not any(task.reserved for task in result.tasks)
 
 
 def test_five_task_reservation_keeps_head_start_and_backfills_evals():
@@ -32,6 +33,7 @@ def test_five_task_reservation_keeps_head_start_and_backfills_evals():
     assert start["E"] == 2
     assert next(task for task in result.tasks if task.task_id == "D").queue_time == 0
     assert result.metrics.p95_queue < 33
+    assert {task.task_id for task in result.tasks if task.reserved} == {"C"}
 
 
 def test_greedy_and_reservation_differ_on_4gpu_p95():
@@ -49,6 +51,9 @@ def test_greedy_and_reservation_differ_on_4gpu_p95():
     assert reservation.metrics.p95_queue < fifo.metrics.p95_queue
     assert reservation.metrics.p95_by_gpu_count["4"] < greedy.metrics.p95_by_gpu_count["4"]
     assert greedy.metrics.p95_queue < reservation.metrics.p95_queue
+    assert not any(task.reserved for task in fifo.tasks)
+    assert not any(task.reserved for task in greedy.tasks)
+    assert any(task.reserved for task in reservation.tasks)
 
 
 def test_all_policies_complete_every_task_on_three_nodes():

@@ -99,7 +99,14 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .detail-bar b { color: var(--ink); }
 .legend { display: flex; gap: 14px; font-size: 11px; color: var(--muted); margin-top: 9px; flex-wrap: wrap; }
 .legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; background: var(--dot); }
+.legend span.reservation-legend::before { width: 18px; height: 9px; border: 1.5px dashed var(--warn); border-radius: 2px; background: transparent; box-sizing: border-box; }
 .benchmark-config .toolbar input { width: 125px; }
+.benchmark-timing { margin-top: 0; margin-bottom: 10px; }
+.benchmark-timing b { color: var(--navy); }
+.bench-chart { margin-top: 16px; border: 1px solid var(--line); border-radius: 12px; padding: 12px 12px 8px; background: #fff; }
+.bench-chart svg { display: block; width: 100%; height: auto; }
+.bench-chart .card-head { margin-bottom: 4px; }
+.bench-chart .legend { margin-top: 4px; }
 .insight-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; font-size: 12px; line-height: 1.65; color: var(--muted); }
 .insight-grid b { color: var(--navy); }
 .node-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }

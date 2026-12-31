@@ -20,7 +20,7 @@ class BenchmarkConfig:
 
 
 def five_task_scenario() -> tuple[list[NodeSpec], list[TaskSpec]]:
-    """Reproduce the resume's five-task reservation/backfill example.
+    """Build the fixed five-task reservation/backfill example.
 
     One 4-GPU node. Two 1-GPU jobs occupy two cards from minute 0 to 20.
     A 4-GPU training job arrives at minute 1 and needs the whole node, so it

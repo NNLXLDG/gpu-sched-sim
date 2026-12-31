@@ -27,12 +27,17 @@ def test_health_five_task_and_benchmark(tmp_path):
         results = {item["policy"]: item for item in response.json()["results"]}
         assert next(task for task in results["fifo"]["tasks"] if task["task_id"] == "D")["start_time"] == 35
         assert next(task for task in results["reservation_backfill"]["tasks"] if task["task_id"] == "D")["start_time"] == 2
+        assert next(task for task in results["reservation_backfill"]["tasks"] if task["task_id"] == "C")["reserved"] is True
+        assert not any(task["reserved"] for task in results["fifo"]["tasks"])
         benchmark = client.post("/api/benchmark", json={})
         assert benchmark.status_code == 200
-        metrics = {item["policy"]: item["metrics"] for item in benchmark.json()["results"]}
+        benchmark_body = benchmark.json()
+        metrics = {item["policy"]: item["metrics"] for item in benchmark_body["results"]}
         assert metrics["fifo"]["p95_queue"] == 48.5
         assert metrics["greedy_backfill"]["p95_by_gpu_count"]["4"] == 55.83
         assert metrics["reservation_backfill"]["p95_by_gpu_count"]["4"] == 46.87
+        assert benchmark_body["elapsed_ms"] >= 0
+        assert all(item["elapsed_ms"] >= 0 for item in benchmark_body["results"])
 
 
 def test_control_plane_heartbeat_quarantine_restart_and_stale_callback(tmp_path):
@@ -56,12 +61,25 @@ def test_control_plane_heartbeat_quarantine_restart_and_stale_callback(tmp_path)
         old_instance = current_node["instance_id"]
         old_generation = current_node["generation"]
 
+        stop_ack_while_ready = client.post(
+            f"/api/control/nodes/{node_id}/stop-ack",
+            json={"instance_id": old_instance, "generation": old_generation},
+        )
+        assert stop_ack_while_ready.status_code == 409
+
         assert client.post(f"/api/control/nodes/{node_id}/fail").status_code == 200
         assert next(item for item in client.get("/api/control/state").json()["nodes"] if item["node_id"] == node_id)["status"] == "QUARANTINED"
-        assert client.post(
+        quarantined_heartbeat = client.post(
             f"/api/control/nodes/{node_id}/heartbeat",
             json={"instance_id": old_instance, "generation": old_generation},
-        ).json()["accepted"] is False
+        )
+        assert quarantined_heartbeat.status_code == 200
+        assert quarantined_heartbeat.json()["accepted"] is False
+        mismatched_heartbeat = client.post(
+            f"/api/control/nodes/{node_id}/heartbeat",
+            json={"instance_id": old_instance, "generation": old_generation + 1},
+        )
+        assert mismatched_heartbeat.status_code == 409
         ack = client.post(
             f"/api/control/nodes/{node_id}/stop-ack",
             json={"instance_id": old_instance, "generation": old_generation},

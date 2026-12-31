@@ -194,48 +194,91 @@ class ControlDB:
             node["free_gpus"] = node["gpu_count"] - node["used_gpus"]
         return {"nodes": nodes, "tasks": tasks, "leases": leases}
 
-    def heartbeat(self, node_id: str, instance_id: str, generation: int, *, now: float) -> dict[str, Any]:
-        found = self._read("SELECT * FROM nodes WHERE node_id = ?", (node_id,))
-        if not found:
-            raise NotFound(f"Node not found: {node_id}")
-        node = found[0]
-        if node["instance_id"] != instance_id or node["generation"] != generation:
-            raise StaleInstance("Heartbeat does not match the current node instance")
-        if node["status"] == QUARANTINED:
-            return {"accepted": False, "status": QUARANTINED}
-        if node["status"] != READY:
-            raise StaleInstance(f"Node is {node['status']}")
+    def heartbeat(
+        self, node_id: str, instance_id: str, generation: int, *, now: float
+    ) -> dict[str, Any]:
         with self._transaction() as connection:
-            connection.execute("UPDATE nodes SET last_heartbeat = ? WHERE node_id = ?", (now, node_id))
+            node = connection.execute(
+                "SELECT * FROM nodes WHERE node_id = ?", (node_id,)
+            ).fetchone()
+            if node is None:
+                raise NotFound(f"Node not found: {node_id}")
+            if node["instance_id"] != instance_id or node["generation"] != generation:
+                raise StaleInstance(
+                    "Heartbeat does not match the current node instance"
+                )
+            if node["status"] == QUARANTINED:
+                return {"accepted": False, "status": QUARANTINED}
+            if node["status"] != READY:
+                raise StaleInstance(f"Node is {node['status']}")
+            updated = connection.execute(
+                """
+                UPDATE nodes SET last_heartbeat = ?
+                 WHERE node_id = ? AND instance_id = ? AND generation = ? AND status = ?
+                """,
+                (now, node_id, instance_id, generation, READY),
+            )
+            if updated.rowcount != 1:
+                raise StaleInstance("Node instance changed before heartbeat")
             self._event(connection, "HEARTBEAT", now, node_id=node_id)
         return {"accepted": True, "status": READY}
 
     def fail_node(self, node_id: str, *, now: float, reason: str = "manual") -> None:
-        found = self._read("SELECT * FROM nodes WHERE node_id = ?", (node_id,))
-        if not found:
-            raise NotFound(f"Node not found: {node_id}")
-        if found[0]["status"] == OFFLINE:
-            raise Conflict("Node is offline")
         with self._transaction() as connection:
-            connection.execute(
-                "UPDATE nodes SET status = ? WHERE node_id = ?", (QUARANTINED, node_id)
+            node = connection.execute(
+                "SELECT * FROM nodes WHERE node_id = ?", (node_id,)
+            ).fetchone()
+            if node is None:
+                raise NotFound(f"Node not found: {node_id}")
+            if node["status"] == OFFLINE:
+                raise Conflict("Node is offline")
+            updated = connection.execute(
+                """
+                UPDATE nodes SET status = ?
+                 WHERE node_id = ? AND status = ? AND instance_id = ? AND generation = ?
+                """,
+                (
+                    QUARANTINED,
+                    node_id,
+                    node["status"],
+                    node["instance_id"],
+                    node["generation"],
+                ),
             )
-            self._event(connection, "NODE_QUARANTINED", now, node_id=node_id, detail={"reason": reason})
+            if updated.rowcount != 1:
+                raise Conflict("Node state changed before quarantine")
+            self._event(
+                connection,
+                "NODE_QUARANTINED",
+                now,
+                node_id=node_id,
+                detail={"reason": reason},
+            )
 
     def quarantine_stale_nodes(self, *, now: float, timeout: float) -> list[str]:
-        stale = [
-            row["node_id"]
-            for row in self._read("SELECT node_id, last_heartbeat FROM nodes WHERE status = ?", (READY,))
-            if now - row["last_heartbeat"] > timeout
-        ]
-        if not stale:
-            return []
+        cutoff = now - timeout
         with self._transaction() as connection:
-            for node_id in stale:
-                connection.execute(
-                    "UPDATE nodes SET status = ? WHERE node_id = ? AND status = ?",
-                    (QUARANTINED, node_id, READY),
+            stale = connection.execute(
+                """
+                SELECT node_id, last_heartbeat FROM nodes
+                 WHERE status = ? AND last_heartbeat < ?
+                 ORDER BY node_id
+                """,
+                (READY, cutoff),
+            ).fetchall()
+            quarantined: list[str] = []
+            for row in stale:
+                node_id = row["node_id"]
+                updated = connection.execute(
+                    """
+                    UPDATE nodes SET status = ?
+                     WHERE node_id = ? AND status = ? AND last_heartbeat = ?
+                    """,
+                    (QUARANTINED, node_id, READY, row["last_heartbeat"]),
                 )
+                if updated.rowcount != 1:
+                    continue
+                quarantined.append(node_id)
                 self._event(
                     connection,
                     "NODE_HEARTBEAT_TIMEOUT",
@@ -243,20 +286,36 @@ class ControlDB:
                     node_id=node_id,
                     detail={"timeout_seconds": timeout},
                 )
-        return stale
+            return quarantined
 
-    def stop_ack(self, node_id: str, instance_id: str, generation: int, *, now: float) -> dict[str, Any]:
-        found = self._read("SELECT * FROM nodes WHERE node_id = ?", (node_id,))
-        if not found:
-            raise NotFound(f"Node not found: {node_id}")
-        node = found[0]
-        if node["instance_id"] != instance_id or node["generation"] != generation:
-            raise StaleInstance("Stop acknowledgement does not match the current node instance")
-        if node["status"] == OFFLINE:
-            return {"requeued_tasks": 0, "status": OFFLINE}
-        if node["status"] != QUARANTINED:
-            raise Conflict("Node must be quarantined before the old instance can be stopped")
+    def stop_ack(
+        self, node_id: str, instance_id: str, generation: int, *, now: float
+    ) -> dict[str, Any]:
         with self._transaction() as connection:
+            node = connection.execute(
+                "SELECT * FROM nodes WHERE node_id = ?", (node_id,)
+            ).fetchone()
+            if node is None:
+                raise NotFound(f"Node not found: {node_id}")
+            if node["instance_id"] != instance_id or node["generation"] != generation:
+                raise StaleInstance(
+                    "Stop acknowledgement does not match the current node instance"
+                )
+            if node["status"] == OFFLINE:
+                return {"requeued_tasks": 0, "status": OFFLINE}
+            if node["status"] != QUARANTINED:
+                raise Conflict(
+                    "Node must be quarantined before the old instance can be stopped"
+                )
+            node_updated = connection.execute(
+                """
+                UPDATE nodes SET status = ?, offline_at = ?
+                 WHERE node_id = ? AND status = ? AND instance_id = ? AND generation = ?
+                """,
+                (OFFLINE, now, node_id, QUARANTINED, instance_id, generation),
+            )
+            if node_updated.rowcount != 1:
+                raise Conflict("Node state changed before stop acknowledgement")
             running = connection.execute(
                 "SELECT task_id FROM tasks WHERE node_id = ? AND instance_id = ? AND status = ?",
                 (node_id, instance_id, RUNNING),
@@ -265,12 +324,20 @@ class ControlDB:
                 "UPDATE gpu_leases SET active = 0, released_at = ? WHERE node_id = ? AND active = 1",
                 (now, node_id),
             )
+            requeued = 0
             for row in running:
                 task_id = row["task_id"]
-                connection.execute(
-                    "UPDATE tasks SET status = ?, node_id = NULL, instance_id = NULL, scheduled_start = NULL, scheduled_end = NULL, updated_at = ? WHERE task_id = ?",
-                    (REQUEUED, now, task_id),
+                task_updated = connection.execute(
+                    """
+                    UPDATE tasks SET status = ?, node_id = NULL, instance_id = NULL,
+                           scheduled_start = NULL, scheduled_end = NULL, updated_at = ?
+                     WHERE task_id = ? AND node_id = ? AND instance_id = ? AND status = ?
+                    """,
+                    (REQUEUED, now, task_id, node_id, instance_id, RUNNING),
                 )
+                if task_updated.rowcount != 1:
+                    raise Conflict("Task state changed before stop acknowledgement")
+                requeued += 1
                 self._event(
                     connection,
                     "TASK_REQUEUED_AFTER_STOP_ACK",
@@ -278,18 +345,14 @@ class ControlDB:
                     task_id=task_id,
                     node_id=node_id,
                 )
-            connection.execute(
-                "UPDATE nodes SET status = ?, offline_at = ? WHERE node_id = ?",
-                (OFFLINE, now, node_id),
-            )
             self._event(
                 connection,
                 "NODE_OFFLINE",
                 now,
                 node_id=node_id,
-                detail={"requeued_tasks": len(running)},
+                detail={"requeued_tasks": requeued},
             )
-        return {"requeued_tasks": len(running), "status": OFFLINE}
+        return {"requeued_tasks": requeued, "status": OFFLINE}
 
     def restart_node(
         self,
@@ -299,28 +362,55 @@ class ControlDB:
         new_instance_id: str | None = None,
         gpu_count: int | None = None,
     ) -> dict[str, Any]:
-        found = self._read("SELECT * FROM nodes WHERE node_id = ?", (node_id,))
-        if not found:
-            raise NotFound(f"Node not found: {node_id}")
-        node = found[0]
-        if node["status"] != OFFLINE:
-            raise Conflict("Node must be offline before a new instance can be registered")
-        generation = int(node["generation"]) + 1
-        instance_id = new_instance_id or f"{node_id}-inst-{generation}"
-        gpu_count = gpu_count or int(node["gpu_count"])
         with self._transaction() as connection:
-            connection.execute(
-                "UPDATE nodes SET status = ?, instance_id = ?, generation = ?, gpu_count = ?, last_heartbeat = ?, offline_at = NULL WHERE node_id = ?",
-                (READY, instance_id, generation, gpu_count, now, node_id),
+            node = connection.execute(
+                "SELECT * FROM nodes WHERE node_id = ?", (node_id,)
+            ).fetchone()
+            if node is None:
+                raise NotFound(f"Node not found: {node_id}")
+            if node["status"] != OFFLINE:
+                raise Conflict(
+                    "Node must be offline before a new instance can be registered"
+                )
+            generation = int(node["generation"]) + 1
+            instance_id = new_instance_id or f"{node_id}-inst-{generation}"
+            gpu_count = gpu_count or int(node["gpu_count"])
+            updated = connection.execute(
+                """
+                UPDATE nodes SET status = ?, instance_id = ?, generation = ?, gpu_count = ?,
+                       last_heartbeat = ?, offline_at = NULL
+                 WHERE node_id = ? AND status = ? AND instance_id = ? AND generation = ?
+                """,
+                (
+                    READY,
+                    instance_id,
+                    generation,
+                    gpu_count,
+                    now,
+                    node_id,
+                    OFFLINE,
+                    node["instance_id"],
+                    node["generation"],
+                ),
             )
+            if updated.rowcount != 1:
+                raise Conflict("Node state changed before restart")
             self._event(
                 connection,
                 "NODE_RESTARTED",
                 now,
                 node_id=node_id,
-                detail={"instance_id": instance_id, "generation": generation, "gpu_count": gpu_count},
+                detail={
+                    "instance_id": instance_id,
+                    "generation": generation,
+                    "gpu_count": gpu_count,
+                },
             )
-        return self._read("SELECT * FROM nodes WHERE node_id = ?", (node_id,))[0]
+            return dict(
+                connection.execute(
+                    "SELECT * FROM nodes WHERE node_id = ?", (node_id,)
+                ).fetchone()
+            )
 
     def create_task(
         self,
@@ -447,8 +537,11 @@ class ControlDB:
             if node is None or node["instance_id"] != instance_id:
                 raise StaleCallback("Rejected completion from a retired node instance")
             connection.execute(
-                "UPDATE gpu_leases SET active = 0, released_at = ? WHERE task_id = ? AND active = 1",
-                (now, task_id),
+                """
+                UPDATE gpu_leases SET active = 0, released_at = ?
+                 WHERE task_id = ? AND execution_version = ? AND active = 1
+                """,
+                (now, task_id, execution_version),
             )
             connection.execute(
                 "UPDATE tasks SET status = ?, result = ?, updated_at = ? WHERE task_id = ?",

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import sqlite3
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -7,6 +9,7 @@ import pytest
 from app.control import (
     OFFLINE,
     QUARANTINED,
+    QUEUED,
     READY,
     REQUEUED,
     RUNNING,
@@ -46,8 +49,10 @@ def test_only_one_of_twelve_threads_gets_last_gpu(tmp_path):
     db.reset(node_count=1, gpus_per_node=1, now=0)
     for index in range(12):
         _task(db, f"t-{index}", now=0)
+    barrier = threading.Barrier(12)
 
     def attempt(task_id: str) -> str:
+        barrier.wait(timeout=5)
         try:
             db.allocate_task(task_id, now=0)
             return "allocated"
@@ -63,6 +68,43 @@ def test_only_one_of_twelve_threads_gets_last_gpu(tmp_path):
     winners = [task for task in state["tasks"] if task["status"] == RUNNING]
     assert len(winners) == 1
     assert len(winners[0]["gpus"]) == 1
+
+
+def test_mid_transaction_lease_insert_failure_rolls_back_task_and_leases(tmp_path):
+    db = ControlDB(tmp_path / "scheduler.db")
+    db.reset(node_count=1, gpus_per_node=4, now=0)
+    _task(db, "faulty", gpu_count=3, now=0)
+
+    # Fail the second lease insert inside allocate_task. The task update and the
+    # first lease insert happen earlier in the same transaction and must vanish.
+    raw = sqlite3.connect(str(db.path))
+    try:
+        raw.execute(
+            """
+            CREATE TRIGGER fail_second_lease
+            BEFORE INSERT ON gpu_leases
+            WHEN NEW.task_id = 'faulty' AND NEW.gpu_index = 1
+            BEGIN
+                SELECT RAISE(ABORT, 'injected lease insert failure');
+            END;
+            """
+        )
+        raw.commit()
+    finally:
+        raw.close()
+
+    with pytest.raises(sqlite3.IntegrityError):
+        db.allocate_task("faulty", now=0)
+
+    state = db.snapshot()
+    task = next(item for item in state["tasks"] if item["task_id"] == "faulty")
+    assert task["status"] == QUEUED
+    assert task["execution_version"] == 0
+    assert task["node_id"] is None
+    assert task["instance_id"] is None
+    assert task["gpus"] == []
+    assert state["leases"] == []
+    assert state["nodes"][0]["free_gpus"] == 4
 
 
 def test_heartbeat_timeout_quarantines_without_early_requeue(tmp_path):
@@ -81,6 +123,43 @@ def test_heartbeat_timeout_quarantines_without_early_requeue(tmp_path):
     assert task["execution_version"] == 1
     heartbeat = db.heartbeat("node-1", instance_id, generation, now=1032)
     assert heartbeat == {"accepted": False, "status": QUARANTINED}
+
+
+def test_heartbeat_and_timeout_sweep_serialize_without_stale_quarantine(tmp_path):
+    db = ControlDB(tmp_path / "scheduler.db")
+
+    def race_once() -> dict[str, object]:
+        barrier = threading.Barrier(2)
+        outcome: dict[str, object] = {}
+
+        def beat() -> None:
+            barrier.wait(timeout=5)
+            outcome["heartbeat"] = db.heartbeat("node-1", "node-1-inst-1", 1, now=31)
+
+        def sweep() -> None:
+            barrier.wait(timeout=5)
+            outcome["swept"] = db.quarantine_stale_nodes(now=31, timeout=30)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(beat), executor.submit(sweep)]
+            for future in futures:
+                future.result()
+        return outcome
+
+    for _ in range(30):
+        db.reset(node_count=1, gpus_per_node=4, now=0)
+        outcome = race_once()
+        node = db.snapshot()["nodes"][0]
+        heartbeat = outcome["heartbeat"]
+        assert isinstance(heartbeat, dict)
+        # If the fresh heartbeat commits first, the sweep must not quarantine.
+        # If the sweep wins, the later heartbeat must be rejected; the old
+        # read-then-write implementation could report accepted=True while the
+        # node ended up QUARANTINED.
+        if heartbeat["accepted"]:
+            assert node["status"] == READY
+        else:
+            assert node["status"] == QUARANTINED
 
 
 def test_stop_ack_requeues_then_new_instance_rejects_old_callbacks(tmp_path):
@@ -143,3 +222,38 @@ def test_complete_releases_all_gpu_leases(tmp_path):
     )
     assert done["status"] == SUCCEEDED
     assert db.snapshot()["leases"] == []
+
+
+def test_complete_only_releases_leases_for_matching_execution_version(tmp_path):
+    db = ControlDB(tmp_path / "scheduler.db")
+    db.reset(node_count=1, gpus_per_node=4, now=0)
+    _task(db, "multi", gpu_count=2, now=0)
+    running = db.allocate_task("multi", now=0)
+
+    # Simulate an active lease belonging to another execution version for the
+    # same task. A completion callback must only release its own version.
+    raw = sqlite3.connect(str(db.path))
+    try:
+        raw.execute(
+            """
+            INSERT INTO gpu_leases(
+                task_id, node_id, gpu_index, execution_version, acquired_at, active
+            ) VALUES (?, ?, ?, ?, ?, 1)
+            """,
+            ("multi", "node-1", 2, 999, 0),
+        )
+        raw.commit()
+    finally:
+        raw.close()
+
+    done = db.complete_task(
+        "multi",
+        instance_id=running["instance_id"],
+        execution_version=running["execution_version"],
+        now=1,
+    )
+    assert done["status"] == SUCCEEDED
+    leases = db.snapshot()["leases"]
+    assert [(lease["gpu_index"], lease["execution_version"]) for lease in leases] == [
+        (2, 999)
+    ]

@@ -263,6 +263,7 @@ function renderTimeline(result) {
   const wrap = $("#timelineWrap");
   const nodes = result.nodes;
   const tasks = result.tasks;
+  const hasReservations = tasks.some((task) => task.reserved);
   const totalGpus = nodes.reduce((sum, node) => sum + node.gpu_count, 0);
   if (!tasks.length) { wrap.innerHTML = '<div class="empty-state">没有可显示的任务。</div>'; return; }
   const makespan = Math.max(1, result.metrics.makespan);
@@ -312,12 +313,18 @@ function renderTimeline(result) {
       if (blockWidth > 34) {
         svg += `<text x="${x + 5}" y="${y + 13}" font-size="9" fill="#ffffff" pointer-events="none">${escapeHtml(task.task_id)}</text>`;
       }
+      if (task.reserved) {
+        svg += `<rect x="${x}" y="${y}" width="${blockWidth}" height="${rowHeight - 6}" rx="5" fill="none" stroke="#9b5a0b" stroke-width="1.6" stroke-dasharray="5 3" pointer-events="none"><title>曾作为队首预留的任务</title></rect>`;
+      }
     }
   });
   svg += `<line x1="${left}" y1="${top - 5}" x2="${left}" y2="${height - 12}" stroke="#c3d0dc" stroke-width="1"/>`;
   svg += `<text x="${left + 8}" y="${height - 6}" font-size="9" fill="#718296">time (minutes)</text>`;
   svg += "</svg>";
-  wrap.innerHTML = svg + `<div class="legend"><span style="--dot:${TYPE_COLOR.training}">4-GPU training</span><span style="--dot:${TYPE_COLOR.eval}">1-GPU eval</span><span style="--dot:${TYPE_COLOR.other}">other</span></div>`;
+  const reservationLegend = hasReservations
+    ? '<span class="reservation-legend">虚线框：曾作为队首预留的任务</span>'
+    : "";
+  wrap.innerHTML = svg + `<div class="legend"><span style="--dot:${TYPE_COLOR.training}">4-GPU training</span><span style="--dot:${TYPE_COLOR.eval}">1-GPU eval</span><span style="--dot:${TYPE_COLOR.other}">other</span>${reservationLegend}</div>`;
   wrap.querySelectorAll(".task-block").forEach((block) => {
     block.addEventListener("click", () => {
       state.selectedTask = block.dataset.taskId;
@@ -330,10 +337,67 @@ function renderTimeline(result) {
 
 function showTaskDetail(task) {
   const type = task.task_type === "training" ? "4-GPU 训练" : task.task_type === "eval" ? "1-GPU 评测" : "其他任务";
-  $("#taskDetail").innerHTML = `<b>${escapeHtml(task.task_id)}</b>（${type}） · 到达 ${formatTime(task.arrival_time)} · 启动 ${formatTime(task.start_time)} · 结束 ${formatTime(task.end_time)} · 排队 <b>${formatTime(task.queue_time)}</b> 分钟 · 节点 <b>${escapeHtml(task.node_id)}</b> · GPU ${task.gpu_indices.join(", ")} · 运行 ${formatTime(task.duration)} 分钟`;
+  const comparisons = state.simResults
+    .map((result) => {
+      const match = result.tasks.find((item) => item.task_id === task.task_id);
+      return match
+        ? `${POLICY_LABEL[result.policy] || result.policy} ${formatTime(match.start_time)}`
+        : null;
+    })
+    .filter(Boolean);
+  const comparison = comparisons.length > 1
+    ? ` · 各策略启动：${comparisons.join(" / ")} 分钟`
+    : "";
+  const reserved = task.reserved ? " · 曾作为队首预留" : "";
+  $("#taskDetail").innerHTML = `<b>${escapeHtml(task.task_id)}</b>（${type}） · 到达 ${formatTime(task.arrival_time)} · 启动 ${formatTime(task.start_time)} · 结束 ${formatTime(task.end_time)} · 排队 <b>${formatTime(task.queue_time)}</b> 分钟 · 节点 <b>${escapeHtml(task.node_id)}</b> · GPU ${task.gpu_indices.join(", ")} · 运行 ${formatTime(task.duration)} 分钟${comparison}${reserved}`;
 }
 
 /* ---------- benchmark ---------- */
+function renderBenchmarkChart(results) {
+  if (!results.length) return "";
+  const width = 860;
+  const height = 286;
+  const left = 56;
+  const right = 20;
+  const top = 26;
+  const bottom = 54;
+  const plotWidth = width - left - right;
+  const plotHeight = height - top - bottom;
+  const series = [
+    { label: "整体 P95", color: "#2f6fb0", value: (metrics) => Number(metrics.p95_queue) || 0 },
+    { label: "4-GPU P95", color: "#d97706", value: (metrics) => Number(metrics.p95_by_gpu_count?.["4"]) || 0 },
+  ];
+  const values = results.flatMap((item) => series.map((metric) => metric.value(item.metrics)));
+  const yMax = Math.max(1, Math.ceil((Math.max(1, ...values) * 1.1) / 10) * 10);
+  const groupWidth = plotWidth / results.length;
+  const barWidth = Math.min(36, groupWidth * 0.18);
+  const gap = 10;
+  const pairWidth = barWidth * series.length + gap * (series.length - 1);
+  let svg = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="各策略整体 P95 与 4-GPU P95 对比柱状图">`;
+  for (let tick = 0; tick <= 4; tick += 1) {
+    const value = (yMax * tick) / 4;
+    const y = top + plotHeight - (value / yMax) * plotHeight;
+    svg += `<line x1="${left}" y1="${y}" x2="${width - right}" y2="${y}" stroke="#e5ebf0" stroke-width="1"/>`;
+    svg += `<text x="${left - 8}" y="${y + 4}" text-anchor="end" font-size="10" fill="#718296">${formatTime(value)}</text>`;
+  }
+  results.forEach((item, index) => {
+    const center = left + groupWidth * index + groupWidth / 2;
+    const pairStart = center - pairWidth / 2;
+    series.forEach((metric, seriesIndex) => {
+      const value = metric.value(item.metrics);
+      const barHeight = Math.max(1, (value / yMax) * plotHeight);
+      const x = pairStart + seriesIndex * (barWidth + gap);
+      const y = top + plotHeight - barHeight;
+      svg += `<rect x="${x}" y="${y}" width="${barWidth}" height="${barHeight}" rx="3" fill="${metric.color}"><title>${escapeHtml(POLICY_LABEL[item.policy] || item.policy)} · ${metric.label} ${formatTime(value)} 分钟</title></rect>`;
+      svg += `<text x="${x + barWidth / 2}" y="${y - 5}" text-anchor="middle" font-size="10" fill="#516476">${formatTime(value)}</text>`;
+    });
+    svg += `<text x="${center}" y="${height - 24}" text-anchor="middle" font-size="11" fill="#516476">${escapeHtml(POLICY_LABEL[item.policy] || item.policy)}</text>`;
+  });
+  svg += `<line x1="${left}" y1="${top + plotHeight}" x2="${width - right}" y2="${top + plotHeight}" stroke="#c3d0dc" stroke-width="1"/>`;
+  svg += "</svg>";
+  return svg;
+}
+
 $("#runBenchmark").addEventListener("click", async () => {
   const button = $("#runBenchmark");
   button.disabled = true;
@@ -347,13 +411,14 @@ $("#runBenchmark").addEventListener("click", async () => {
       }),
     });
     renderBenchmark(payload);
-    toast("2,000 任务基准计算完成。");
+    toast(`基准计算完成：${payload.config.n_tasks} 个任务，回放耗时 ${Number(payload.elapsed_ms || 0).toFixed(2)} ms`);
   } catch (error) { toast(error.message, true); }
   finally { button.disabled = false; }
 });
 
 function renderBenchmark(payload) {
   const config = payload.config;
+  const totalElapsed = Number(payload.elapsed_ms || 0);
   $("#benchConfig").textContent = `${config.n_tasks} 任务 · seed ${config.seed} · ${config.nodes}×${config.gpus_per_node} GPU · mean arrival ${config.mean_interarrival} min`;
   const rows = payload.results.map((item) => {
     const m = item.metrics;
@@ -365,6 +430,7 @@ function renderBenchmark(payload) {
       <td>${formatTime(m.p95_by_gpu_count["1"] ?? 0)}</td>
       <td>${formatTime(m.makespan)}</td>
       <td>${(m.gpu_utilization * 100).toFixed(1)}%</td>
+      <td>${Number(item.elapsed_ms || 0).toFixed(2)}</td>
     </tr>`;
   }).join("");
   const fifo = payload.results.find((item) => item.policy === "fifo");
@@ -381,11 +447,17 @@ function renderBenchmark(payload) {
   }
   $("#benchResults").className = "";
   $("#benchResults").innerHTML = `
+    <p class="hint benchmark-timing">本次回放耗时 <b>${totalElapsed.toFixed(2)} ms</b>（${payload.results.length} 个策略合计，不含任务生成）</p>
     <div class="metrics-grid">
       ${payload.results.map((item) => `<div class="metric-card"><div class="label">${POLICY_LABEL[item.policy]}</div><div class="value">${formatTime(item.metrics.p95_queue)}</div><div class="sub">整体 P95 · 生成自 ${config.n_tasks} 任务</div></div>`).join("")}
     </div>
+    <div class="bench-chart">
+      <div class="card-head"><h2>排队时间对比</h2><span class="muted">分钟</span></div>
+      ${renderBenchmarkChart(payload.results)}
+      <div class="legend"><span style="--dot:#2f6fb0">整体 P95</span><span style="--dot:#d97706">4-GPU P95</span></div>
+    </div>
     <div class="table-scroll" style="margin-top:12px">
-      <table class="comparison-table"><thead><tr><th>策略</th><th>P50</th><th>P95</th><th>4-GPU P95</th><th>1-GPU P95</th><th>Makespan</th><th>利用率</th></tr></thead><tbody>${rows}</tbody></table>
+      <table class="comparison-table"><thead><tr><th>策略</th><th>P50</th><th>P95</th><th>4-GPU P95</th><th>1-GPU P95</th><th>Makespan</th><th>利用率</th><th>耗时(ms)</th></tr></thead><tbody>${rows}</tbody></table>
     </div>${note}`;
 }
 

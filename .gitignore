@@ -7,3 +7,8 @@ __pycache__/
 data/*.db
 data/*.db-*
 data/artifacts/
+
+.env
+/bin/
+*.test
+coverage.out

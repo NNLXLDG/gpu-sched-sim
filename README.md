@@ -1,141 +1,171 @@
-# GPU Task Scheduler
+# FitGPU v0.5
 
-![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)
-![SQLite](https://img.shields.io/badge/SQLite-003B57?style=flat-square&logo=sqlite&logoColor=white)
-![tests 16 passed](https://img.shields.io/badge/tests-16%20passed-brightgreen?style=flat-square)
+![Go 1.22](https://img.shields.io/badge/Go-1.22%2B-00ADD8?style=flat-square&logo=go&logoColor=white)
+![MySQL](https://img.shields.io/badge/MySQL-8.0-4479A1?style=flat-square&logo=mysql&logoColor=white)
+![RabbitMQ](https://img.shields.io/badge/RabbitMQ-4-FF6600?style=flat-square&logo=rabbitmq&logoColor=white)
+![tests 53 passed](https://img.shields.io/badge/tests-53%20passed-brightgreen?style=flat-square)
 
-一个本地可运行的 **GPU 任务调度仿真平台 + 控制面**：FastAPI + SQLite 后端、原生 JavaScript + SVG 前端，不连接真实 CUDA/GPU Worker。
+FitGPU v0.5 是一个**单节点四卡共享 GPU 任务调度与执行监听原型**：Go API 负责状态机、四卡调度、随机退避、健康巡检、SSE 与指标；MySQL 8 是唯一事实来源；RabbitMQ 负责分析消息和跨进程调度唤醒；分析消费端在独立进程中运行；原生 JavaScript 前端直接嵌入 Go 二进制，**不需要前端构建工具**。
 
-**职责边界**：FIFO、贪心回填、队首预留 + 回填只在内存仿真引擎中运行；SQLite 控制面的 `dispatch` 按等待队列顺序分配，不复用这三种策略。
+> 四个逻辑 GPU：GPU 0 只给候选卡数为 `[1]` 的单卡任务，GPU 1–3 是通用池。GPU 0 没单卡需求时可以空闲；运行中的任务不会被抢占或迁移。平台不执行真实 CUDA kernel，也不连接真实 GPU 节点 Agent。
 
-技术方案与实现细节：[docs/技术实现方案.md](docs/技术实现方案.md)
+方案与验收记录：
 
-<p align="center">
-  <a href="docs/screenshots/reservation-timeline.png"><img src="docs/screenshots/reservation-timeline.png" alt="五任务场景：曾作为队首预留的任务以虚线框标出" width="49%" /></a>
-  <a href="docs/screenshots/benchmark-p95.png"><img src="docs/screenshots/benchmark-p95.png" alt="2,000 任务基准：各策略整体 P95 与 4-GPU P95 柱状图" width="49%" /></a>
-</p>
-
-> 左：五任务时间轴，虚线框为曾作为队首预留的任务；右：2,000 任务基准 P95 对比。
-
-## 调度算法与实验结果
-
-三种策略共享以下约束：任务不抢占；多卡任务必须在同一节点一次性获得全部 GPU；节点默认同构、GPU 数量可配置；仿真从时间 0 开始，由到达、完成、预留启动三类事件推进。
-
-| 策略 | 行为 | 取舍 |
-| --- | --- | --- |
-| FIFO | 严格按到达顺序处理；队首拿不到所需 GPU 时，后续任务不得越过 | 队首阻塞基线 |
-| 贪心回填 | 每次事件扫描等待队列，能立即装入空闲 GPU 的后续任务就启动 | 小任务提前运行，但可能推迟队首 4-GPU 任务 |
-| 队首预留 + 回填 | 为无法立即启动的队首，在某一节点上预留最早可启动的连续 `gpu_count × duration` 窗口；仅在不占用该窗口且不推迟队首启动时回填 | 保护当前队首；不做未来到达预测或全局优化 |
-
-### 五任务场景
-
-固定输入：1 节点 × 4 GPU。A、B 在 0 分钟到达（各 1 卡、20 分钟）；C 在 1 分钟到达（4 卡、15 分钟）；D、E 在 2 分钟到达（各 1 卡、1 分钟）。
-
-启动时间，单位分钟：
-
-| 策略 | C | D | E |
-| --- | ---: | ---: | ---: |
-| FIFO | 20 | 35 | 35 |
-| 贪心回填 | 20 | 2 | 2 |
-| 队首预留 + 回填 | 20 | 2 | 2 |
-
-FIFO 下 D、E 各等待 33 分钟；队首预留 + 回填下它们在第 2 分钟启动，C 仍在第 20 分钟启动。该场景固化在 [tests/test_scheduler.py](tests/test_scheduler.py) 和 `/api/scenarios/five-task`。
-
-### 2,000 任务实测结果
-
-默认配置：3 台四卡节点、2,000 个任务、`seed=2026`；到达间隔服从均值 5.8 分钟的泊松过程；15% 为 4-GPU 训练（45–75 分钟），85% 为 1-GPU 评测（5–15 分钟）。
-
-| 策略 | 整体 P95（分钟） | 4-GPU P95（分钟） | 1-GPU P95（分钟） | 利用率 |
-| --- | ---: | ---: | ---: | ---: |
-| FIFO | 48.50 | 48.73 | 48.34 | 0.6397 |
-| 贪心回填 | 36.22 | 55.83 | 32.18 | 0.6397 |
-| 队首预留 + 回填 | 40.88 | 46.87 | 39.42 | 0.6397 |
-
-- 相对 FIFO，预留回填把整体 P95 排队时间从 48.50 分钟降到 40.88 分钟，约降低 **15.7%**；
-- 相对贪心回填，预留回填把 4-GPU 任务 P95 从 55.83 分钟降到 46.87 分钟，约降低 **16.0%**；
-- 贪心回填的整体 P95 更低，是因为它更激进地让单卡评测插队；代价是 4-GPU 任务尾部等待更长。
-
-这些数字由 `POST /api/benchmark` 现场计算，并由 [tests/test_scheduler.py](tests/test_scheduler.py) 断言；调整负载、种子或任务混合比例后会变化。
-
-基准响应同时返回每个策略和总计 `elapsed_ms`：`time.perf_counter()` 现场测量，仅统计仿真回放，不含任务生成，数值依赖运行环境。
-
-## 控制面设计要点
-
-SQLite 只用于控制面，默认路径 `data/scheduler.db`，可用 `GPU_SCHEDULER_DB` 覆盖；启用 WAL、`busy_timeout=10000` 和 `foreign_keys=ON`。DDL 未声明 `FOREIGN KEY` 约束，跨表引用由应用代码维护。完整事务边界、HTTP 状态语义与故障链路见 [技术实现方案](docs/技术实现方案.md)。
-
-### 表结构
-
-| 表 | 用途 |
-| --- | --- |
-| `nodes` | 节点状态、GPU 数、当前 instance、generation、最近心跳 |
-| `tasks` | 任务配置、状态、节点、当前 instance、execution_version |
-| `gpu_leases` | 当前活跃 GPU 租约；`(node_id, gpu_index)` 在 `active=1` 下唯一 |
-| `task_events` | 任务/节点生命周期事件日志 |
-
-### 机制与源码入口
-
-| 机制 | 实现要点 | 源码入口 |
-| --- | --- | --- |
-| 多卡原子分配 | `BEGIN IMMEDIATE` 内检查容量、更新任务并写入全部 GPU 租约；任一步失败整体回滚；局部唯一索引兜底 | `ControlDB.allocate_task` · [control.py](app/control.py) |
-| 事务化状态流转 | `heartbeat`、`quarantine_stale_nodes`、`fail_node`、`stop_ack`、`restart_node` 在事务内读取和校验，以旧状态/实例/generation 为条件执行 UPDATE 并检查 `rowcount` | `ControlDB` · [control.py](app/control.py) |
-| 节点实例围栏 | `generation + instance_id` 拒绝旧心跳和停止确认；隔离不释放租约；stop-ack 后任务进入 `REQUEUED`、节点 `OFFLINE`，需 `dispatch`/`allocate` 才重新分配 | `heartbeat` · `stop_ack` · `restart_node` · [control.py](app/control.py) |
-| 任务版本围栏 | `execution_version` 随每次分配递增；`complete_task` 校验任务状态、请求实例/版本及节点当前实例，并在 `BEGIN IMMEDIATE` 内按 `task_id + execution_version + active=1` 释放租约 | `ControlDB.complete_task` · [control.py](app/control.py) |
-| 控制面调度边界 | `dispatch` 按 `(arrival_time, created_at, task_id)` 取 `QUEUED/REQUEUED` 任务，逐个调用 `allocate_task`，遇到第一个 `CapacityError` 停止；不等待未来 `arrival_time`，不维护预留窗口 | `ControlDB.dispatch_queued` · [control.py](app/control.py) |
-
-## 测试与验证
-
-```bash
-uv run pytest -q
-# 16 passed
-```
-
-| 验证项 | 方法 | 结果 |
-| --- | --- | --- |
-| 自动化测试 | 调度器 6 + 控制面 8 + API 2 | **16 passed** |
-| 并发抢卡与回滚注入 | `threading.Barrier(12)` 对齐 12 个线程争抢最后一张 GPU；SQLite 触发器令第二个 GPU 租约插入失败 | 1 个成功、11 个进入等待；任务与首个租约完整回滚，任务回到 `QUEUED`、`execution_version=0` |
-| 心跳/巡检竞态回归 | 心跳与超时巡检从同一屏障并发执行，重复 30 轮 | 不会出现“心跳已接受但节点被隔离” |
-| 实验结果断言 | 五任务启动时间；默认 2,000 任务整体 P95 / 4-GPU P95 | 与本页数字一致（如 FIFO 48.50、预留回填 40.88） |
+- [v0.5 Go 后端重建方案](docs/v0.5-Go后端重建方案.md)
+- [v0.5 测试报告（阶段 1–4）](docs/v0.5-测试报告.md)
 
 ## 快速开始
 
-需要 Python 3.11–3.13 和 [uv](https://docs.astral.sh/uv/)。
+环境：Docker、Go 1.22+。仓库不需要 Node 构建步骤。
 
 ```bash
-uv sync
-uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
+docker compose up -d
+make migrate          # 嵌入迁移 + 幂等初始化默认四卡节点
+make run-api          # 终端 1，默认 :8000
+make run-analyzer     # 终端 2
 ```
 
-- 页面：<http://127.0.0.1:8000>
-- 交互式 API 文档：<http://127.0.0.1:8000/docs>
+打开 <http://127.0.0.1:8000>。RabbitMQ 管理界面在 <http://127.0.0.1:15672>。
 
-首次启动会自动创建 `data/scheduler.db`，并初始化 3 个 READY 节点、每节点 4 张 GPU。
+`cmd/api` 启动时还会再次幂等执行默认节点初始化（`cmd/migrate` 也会），所以首次运行不需要手工写 SQL。默认节点是：
 
-页面分为调度仿真、2,000 任务基准、控制面与故障三个视图，覆盖任务配置、时间轴回放、策略对比和故障演练。
+| GPU | 用途 | 显存 |
+| --- | --- | --- |
+| 0 | 单卡专用位（候选卡数集合恰为 `[1]` 的任务） | 24 GiB |
+| 1–3 | 通用池 | 每卡 24 GiB |
 
-## 目录
+配置见 [.env.example](.env.example)。健康阈值、设备显存/型号、重试退避单位、扫描间隔等均为环境变量。
+
+## 架构
 
 ```text
-gpu-task-scheduler/
-├── app/
-│   ├── api.py            # FastAPI 路由
-│   ├── control.py        # SQLite 控制面：租约、心跳、故障
-│   ├── main.py           # 应用工厂、后台心跳巡检、异常映射
-│   ├── scheduler.py      # 事件驱动调度器与指标
-│   ├── schemas.py        # API 请求模型
-│   ├── simulation.py     # 五任务场景与 2,000 任务生成器
-│   └── static/           # 原生 JavaScript + SVG 页面
-├── docs/
-│   ├── screenshots/      # README 截图
-│   └── 技术实现方案.md
-├── tests/
-├── data/                 # 首次运行创建的 SQLite 数据
-└── pyproject.toml
+浏览器（零构建原生 JS，go:embed）
+       │  GET /api/state、SSE /api/events、任务/上报操作
+       ▼
+cmd/api ── scheduler：四卡分配/扩卡/防饥饿/重试堆/唤醒
+   │  ├── health monitor：STALE / STALLED / 60s 未认领撤销
+   │  ├── outbox relay：Publisher Confirms → RabbitMQ
+   │  └── wake listener：RabbitMQ scheduler.wake → 容量 1 唤醒
+   ▼
+MySQL 8（唯一事实来源）
+   ▲
+   │ 事务内状态机、事件、占用、上报、健康、指标
+cmd/analyzer ── AST/AI 估算与降级；提交分析结果后 Ack，再发布调度唤醒
 ```
 
-## 范围与限制
+核心取舍：
 
-- **仿真与控制面原型**：不执行真实 CUDA kernel，也不读取 `nvidia-smi`；GPU 资源以 `gpu_count` 建模。
-- SQLite 是单机单文件数据库；WAL 与 `busy_timeout` 覆盖本机并发，多机生产调度需要替换数据库并引入真实 Worker 协议。
-- 调度时间是连续时间事件仿真，由到达、完成、预留启动三类事件推进，不是逐分钟步进。
-- 完成回调只校验实例、版本与任务状态，不校验结果内容或真实执行证据。
+- 11 个任务状态、显式事件号、`(task_id, attempt, seq)` 上报幂等键。
+- 写事务统一锁序：`[resource-pool lock first] → tasks → task_attempts → device_occupancy → event_stream`；`event_stream` 在 COMMIT 前最后获取。
+- 资源池锁是 `nodes` 行，只由分配器获取；释放/取消/巡检不逆序获取它。
+- AST 子进程、AI HTTP 调用和 RabbitMQ 操作全部在数据库事务外执行。
+
+## 执行端上报
+
+统一入口：
+
+```http
+POST /api/tasks/{id}/report
+Content-Type: application/json
+```
+
+四类信号共用 `(task_id, attempt, seq)` 幂等键；`seq` 每次 attempt 从 1 开始连续递增。旧 attempt、错误 runner、错序、内容冲突返回 `409`；完全相同重发返回当前任务快照并标 `idempotent=true`；`start` 还必须匹配 `execution_token` 且任务处于 `ALLOCATED`。
+
+```json
+{"kind":"start","attempt":1,"seq":1,"runner_id":"runner-1","execution_token":"..."}
+```
+
+```json
+{"kind":"heartbeat","attempt":1,"seq":2,"runner_id":"runner-1"}
+```
+
+```json
+{"kind":"progress","attempt":1,"seq":3,"runner_id":"runner-1","progress_step":120,"total_steps":1000}
+```
+
+```json
+{"kind":"exit","attempt":1,"seq":4,"runner_id":"runner-1",
+ "exit_code":1,"termination_reason":"process_group_exit",
+ "failure_detail":{"signal":"SIGKILL"},"process_group_exited":true}
+```
+
+- `exit` 必须显式给出 `process_group_exited`。`false` 表示仅主进程退出、子进程仍存活，服务端保留 GPU、任务状态和 attempt，只写 `TASK_PROCESS_GROUP_ALIVE` 告警；只有 `true` 才做终态或 `STOPPING → CANCELLED` 的还卡事务。
+- 普通 heartbeat 只刷新联系时间和健康状态，不逐条制造 SSE 事件。
+- progress 步数必须单调不减；新步数刷新 `progress_at` 并清除 `STALLED`；心跳恢复只清 `STALE`。
+- 脚本不报告步数时，页面显示“进度未知”，而不是伪造 0%。
+
+## 健康、超时与巡检
+
+默认值全部可配置：
+
+| 变量 | 默认 | 含义 |
+| --- | --- | --- |
+| `FITGPU_HEARTBEAT_INTERVAL` | `2s` | 前端/执行端心跳建议周期 |
+| `FITGPU_HEALTH_STALE_AFTER` | `12s` | 认领后无联系达到该时长标 `STALE` |
+| `FITGPU_HEALTH_STALLED_AFTER` | `15m` | 有联系但无新步数达到该时长标 `STALLED` |
+| `FITGPU_UNCLAIMED_TIMEOUT` | `60s` | 分配后未认领自动撤销并转 `CANCELLED` |
+| `FITGPU_HEALTH_CHECK_INTERVAL` | `1s` | 后台巡检周期 |
+
+`STALE`/`STALLED` 只更新 `task_attempts.health` 并写健康事件，不改任务业务状态、不还卡、不改 attempt。60 秒未认领撤销在一个事务内完成条件复核、还卡、attempt/task 取消和事件写入；迟到的 `start` 会被拒绝。
+
+## 接口摘要
+
+| 方法与路径 | 用途 |
+| --- | --- |
+| `POST /api/tasks` | 创建草稿 |
+| `PUT /api/tasks/{id}/draft` | 上传代码/配置 |
+| `POST /api/tasks/{id}/submit` | 冻结草稿并提交分析，支持 `Idempotency-Key` |
+| `POST /api/tasks/{id}/cancel` | 全状态取消；`RUNNING` 先进入 `STOPPING` 并保留卡 |
+| `POST /api/tasks/{id}/report` | 统一执行端上报 |
+| `GET /api/state` | 同一只读事务返回任务/设备快照与最新 `cursor` |
+| `GET /api/tasks/{id}` | 任务详情、历次 attempt 诊断与最近事件（事件中的 token 脱敏） |
+| `GET /api/events?task_id=...&after=...` | SSE；优先 `Last-Event-ID`，提交后按 `event_id` 推送，游标超前返回 `reset` |
+| `GET /api/metrics` | 首次排队、退避、再排队、逐次 GPU·秒、未启动任务 |
+
+## 调度与指标口径
+
+- 专用位优先；通用池按“最低可容纳卡数 → 同档仅支持单卡任务优先 → `queue_no` 升序”。
+- 先满足本轮可启动任务的最低卡数，有余卡再给**本轮已获最低卡、尚未运行**的任务扩卡；上一轮已运行任务不扩卡、不迁移。
+- 连续 3 个分配批次被更大队号任务越过（含专用位）后，下一轮保护队号最小的兼容任务；凑不齐最低卡数时暂停新发通用卡。规格不兼容任务不触发保护、不阻挡兼容任务。
+- 指标明确分开口径：
+  - 首次排队：首次 `WAITING` → 首次 `ALLOCATED`；
+  - 退避：失败确认 → 绝对 `retry_at`；
+  - 再排队：`RETRY` 队列入口 → 下一次分卡（未分卡单列已等待时长）；
+  - GPU·秒：逐次 `占用区间 × 卡数`，活动 attempt 以当前时刻计算并标记 `active`；
+  - 没有进入过执行的任务（包括已分配但尚未 `start` 的任务）进入 `unstarted_tasks` 单独列出；首次排队仍严格按首次 `WAITING` → 首次 `ALLOCATED` 计算，因此已分配未 start 的任务也会有首次排队值。
+
+## 页面
+
+`web/static/` 由 `go:embed` 直接挂到 `cmd/api`，无 npm、无打包器：
+
+- 创建草稿、选择/上传代码文件、配置 JSON、提交分析、取消。
+- GPU 0–3 占用卡与等待队列；退避中/等待中/运行中提示，等待原因和队号。
+- SSE 实时更新；`event_id` 去重；游标重置重新拉快照；断线 5 秒快照轮询兜底。
+- 模拟执行端面板：start/heartbeat/progress/exit、重复上报、旧 attempt/错误 runner、自动心跳、STALE 恢复、运行中取消后延迟退出、进程组存活告警。
+- 指标页与逐 attempt 历史/最近事件展开。
+
+浏览器端到端验收使用 headless Chrome，真实上传文件、提交、运行、取消和退出，控制台零 error、零 JS exception、无失败资源请求，favicon 为内联 data URI。
+
+## 测试
+
+```bash
+go test -race ./... -count=1
+# 53 个顶层测试全部通过
+
+.venv/bin/pytest -o addopts='' -q
+# 16 passed（旧 FastAPI/SQLite 回归，旧源码未修改）
+```
+
+Go 集成测试使用真实 MySQL 8.0 与 RabbitMQ 4-management 容器；Go 1.22.12 兼容性见测试报告（本机 macOS 直接构建部分含 `net/http`/cgo 的 Go 1.22 二进制有 `dyld: missing LC_UUID` 平台问题，使用 Go 1.24.2 正常，`-tags netgo` 下 Go 1.22 全量测试通过）。
+
+## 旧实现保留
+
+阶段 1–4 没有删除或修改旧 FastAPI/SQLite 服务和旧静态前端。它们仍位于 [app/](app/) 与 [tests/](tests/)，说明见 [技术实现方案](docs/技术实现方案.md)。按约定，待阶段 4 全量验收通过、用户打完 `v0.4-python` 标签后，再统一清理旧 Python 服务端。
+
+## 本轮边界
+
+- 单节点四卡；没有节点注册 API、跨节点调度、节点失联接管、真实节点 Agent 或真实 GPU 进程组核查。`process_group_exited` 由执行端自报，服务端只能按上报快照执行。
+- 单实例运行配置；没有多实例 leader、鉴权、TLS 或高可用协议。同一资源池的分卡仍由 `nodes` 行锁串行化。
+- SSE 是 MySQL 提交事件上的短轮询推送，不是跨实例 pub/sub；重连补读按 `event_id`，断线 5 秒快照轮询为前端兜底。
+- 健康/超时阈值可调，但不会自动杀进程；STALE/STALLED 只告警。
+- 显存估算为 AST/配置/AI 辅助字段的历史与启发式估算，不执行真实训练、不声称显存误差或吞吐指标。

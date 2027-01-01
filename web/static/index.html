@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>FitGPU v0.5 · 四卡共享节点</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2312365c'/%3E%3Ctext x='32' y='43' text-anchor='middle' font-size='30' fill='white' font-family='Arial'%3EG%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="page-shell">
+    <header class="hero">
+      <div>
+        <div class="eyebrow">v0.5 · Go API · MySQL · RabbitMQ</div>
+        <h1>FitGPU 四卡共享节点</h1>
+        <p>GPU 0 单卡专用位，GPU 1–3 通用池。这里只看已提交事实：任务快照来自 MySQL，页面事件通过 SSE 按事件号补读，执行端上报统一走 <code>/api/tasks/{id}/report</code>。</p>
+      </div>
+      <div class="hero-chip"><span id="connectionDot" class="pulse"></span><span id="connectionText">正在连接事件流</span></div>
+    </header>
+
+    <nav class="tabs" id="tabs">
+      <button class="tab active" data-tab="tasks">任务与四卡</button>
+      <button class="tab" data-tab="submit">提交任务</button>
+      <button class="tab" data-tab="report">执行端上报</button>
+      <button class="tab" data-tab="metrics">指标</button>
+    </nav>
+
+    <main>
+      <section id="tab-tasks" class="tab-panel active">
+        <div class="toolbar card">
+          <div class="node-summary">
+            <span>节点 <b id="nodeId">—</b></span>
+            <span>游标 <b id="eventCursor">0</b></span>
+            <span>刷新 <b id="lastUpdated">—</b></span>
+          </div>
+          <div class="spacer"></div>
+          <button id="refreshState">刷新快照</button>
+        </div>
+
+        <section class="card">
+          <div class="card-head">
+            <h2>四卡占用</h2>
+            <span id="nodeStatus" class="muted">—</span>
+          </div>
+          <div id="nodeGrid" class="node-grid device-grid"></div>
+        </section>
+
+        <div class="workspace two-column">
+          <section class="card">
+            <div class="card-head"><h2>等待队列</h2><span class="muted">退避中不计入等待队列，但会单独显示</span></div>
+            <div id="waitingQueue" class="queue-list"></div>
+          </section>
+          <section class="card">
+            <div class="card-head"><h2>实时事件</h2><span class="muted">SSE · 按 event_id 去重</span></div>
+            <div id="liveEvents" class="event-log"></div>
+          </section>
+        </div>
+
+        <section class="card">
+          <div class="card-head">
+            <h2>任务</h2>
+            <span class="muted">“详情”展开历次执行和最近事件</span>
+          </div>
+          <div class="table-scroll task-list-scroll">
+            <table class="data-table task-table">
+              <thead>
+                <tr>
+                  <th>任务</th>
+                  <th>状态</th>
+                  <th>当前提示</th>
+                  <th>当前卡 / 进度</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="taskRows"></tbody>
+            </table>
+          </div>
+        </section>
+      </section>
+
+      <section id="tab-submit" class="tab-panel">
+        <section class="card">
+          <div class="card-head">
+            <h2>草稿、代码上传与提交</h2>
+            <span class="muted">提交后由 cmd/analyzer 异步分析，不需要前端构建</span>
+          </div>
+          <div class="form-grid">
+            <label>任务名称 <input id="draftName" type="text" placeholder="例如 phase4-demo" /></label>
+            <label>入口文件 <input id="draftEntrypoint" type="text" value="train.py" /></label>
+            <label class="full">训练代码（未选择文件时作为 train.py 上传）
+              <textarea id="codeText" rows="12" spellcheck="false"></textarea>
+            </label>
+            <label class="full">或选择代码文件（可多选；选择后优先使用文件）
+              <input id="codeFiles" type="file" multiple />
+            </label>
+            <label class="full">配置 JSON
+              <textarea id="configText" rows="9" spellcheck="false"></textarea>
+            </label>
+          </div>
+          <div class="actions">
+            <button id="createDraft">创建草稿</button>
+            <button id="saveDraft">保存草稿并上传</button>
+            <button id="submitTask" class="primary">提交分析</button>
+            <button id="quickSubmit" class="primary">创建并提交</button>
+          </div>
+          <p class="hint" id="draftStatus">当前没有草稿。可以先用默认示例一键提交；也可以上传自己的 Python 文件。</p>
+        </section>
+      </section>
+
+      <section id="tab-report" class="tab-panel">
+        <section class="card">
+          <div class="card-head">
+            <h2>模拟执行端上报</h2>
+            <span class="muted">统一 POST /api/tasks/{id}/report · seq 从 1 连续递增</span>
+          </div>
+          <div class="form-grid report-grid">
+            <label>选择任务 <select id="reportTask"></select></label>
+            <label>runner_id <input id="runnerId" type="text" placeholder="开始执行前可修改" /></label>
+            <label class="inline-check"><input id="autoHeartbeat" type="checkbox" /> 自动心跳</label>
+            <label>进度步数 <input id="progressStep" type="number" min="0" step="1" placeholder="脚本未报步数时未知" /></label>
+            <label>总步数 <input id="totalSteps" type="number" min="0" step="1" placeholder="不定" /></label>
+            <label>退出码 <input id="exitCode" type="number" value="0" /></label>
+            <label>退出原因 <input id="exitReason" type="text" value="completed" /></label>
+            <label class="inline-check"><input id="groupExited" type="checkbox" checked /> 整个进程组已退出</label>
+          </div>
+          <div id="reportSummary" class="report-summary"></div>
+          <div class="actions">
+            <button id="sendStart" class="primary">start</button>
+            <button id="sendHeartbeat">heartbeat</button>
+            <button id="sendProgress">progress</button>
+            <button id="sendExit">exit</button>
+            <button id="resendLast">重发上次上报</button>
+            <button id="sendOldCallback">旧 attempt / 错误 runner</button>
+            <button id="cancelSelected" class="danger">取消任务（保留占卡）</button>
+          </div>
+          <p class="hint">
+            心跳每 <b id="heartbeatHint">2</b> 秒发送一次；取消运行中任务后状态会停在 <code>STOPPING</code> 并保留 GPU，只有“整个进程组已退出”的 exit 才会还卡。取消“自动心跳”后等待超过 <b id="staleHint">12</b> 秒可观察 STALE，再点 heartbeat 恢复。
+          </p>
+          <div id="reportOutcome" class="report-outcome"></div>
+        </section>
+      </section>
+
+      <section id="tab-metrics" class="tab-panel">
+        <section class="card">
+          <div class="card-head">
+            <h2>统计口径</h2>
+            <span class="muted">首次排队、退避、再排队、逐次 GPU·秒明确分开</span>
+          </div>
+          <div id="metricsCards" class="metrics-grid"></div>
+        </section>
+        <section class="card">
+          <div class="card-head"><h2>首次排队时长</h2><span class="muted">首次 WAITING → 首次 ALLOCATED</span></div>
+          <div id="firstQueueTable" class="table-scroll"></div>
+        </section>
+        <section class="card">
+          <div class="card-head"><h2>失败退避与再排队</h2><span class="muted">退避从失败确认到 retry_at；再排队从到期入队到下一次分卡</span></div>
+          <div id="retryMetrics" class="table-scroll"></div>
+        </section>
+        <section class="card">
+          <div class="card-head"><h2>逐次 GPU·秒</h2><span class="muted">占用区间 × 卡数，逐次累加</span></div>
+          <div id="gpuMetrics" class="table-scroll"></div>
+        </section>
+        <section class="card">
+          <div class="card-head"><h2>未启动任务</h2><span class="muted">没有进入过执行，不混入首次排队均值</span></div>
+          <div id="unstartedMetrics" class="table-scroll"></div>
+        </section>
+      </section>
+    </main>
+  </div>
+  <div id="toast" class="toast" role="status"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

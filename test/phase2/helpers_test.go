@@ -47,7 +47,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		store:     mysqlstore.New(db, fakeClock, mysqlstore.DefaultLimits()),
 		clock:     fakeClock,
 		rabbitURL: rabbitServer.URL,
-		topology:  messaging.NewTopology("fitgpu_test_" + randomSuffix(t) + "_"),
+		topology:  messaging.NewTopology("gpu_sched_sim_test_" + randomSuffix(t)),
 		logger:    logger,
 	}
 }
@@ -163,7 +163,7 @@ func (e *testEnv) publishDuplicate(message domain.AnalysisMessage) {
 		DeliveryMode: amqp.Persistent,
 		MessageId:    message.MessageID,
 		Timestamp:    time.Now().UTC(),
-		AppId:        "fitgpu-test",
+		AppId:        "gpu-sched-sim-test",
 		Body:         body,
 	})
 	if err != nil {
@@ -205,7 +205,7 @@ func (e *testEnv) publishRaw(body []byte) {
 		ContentType:  "application/json",
 		DeliveryMode: amqp.Persistent,
 		Timestamp:    time.Now().UTC(),
-		AppId:        "fitgpu-test",
+		AppId:        "gpu-sched-sim-test",
 		Body:         body,
 	})
 	if err != nil {

@@ -165,7 +165,7 @@ func (c *Consumer) handleDelivery(
 			MessageId:     delivery.MessageId,
 			Timestamp:     delivery.Timestamp,
 			Type:          delivery.Type,
-			AppId:         "fitgpu-analyzer",
+			AppId:         "gpu-sched-sim-analyzer",
 			Body:          delivery.Body,
 		}
 		if err := retryPublisher.Publish(ctx, c.topology.Exchange, c.topology.RetryRoutingKey, retry); err != nil {
@@ -197,7 +197,7 @@ func (c *Consumer) publishWake(ctx context.Context, publisher *Publisher, analys
 		ContentType:  "application/json",
 		DeliveryMode: amqp.Persistent,
 		Timestamp:    time.Now().UTC(),
-		AppId:        "fitgpu-analyzer",
+		AppId:        "gpu-sched-sim-analyzer",
 		Body:         body,
 	}
 	if err := publisher.Publish(ctx, c.topology.WakeExchange, c.topology.WakeRoutingKey, wake); err != nil {

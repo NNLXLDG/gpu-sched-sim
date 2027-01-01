@@ -1,4 +1,4 @@
-"""Read-only Python AST extractor for FitGPU.
+"""Read-only Python AST extractor for gpu-sched-sim.
 
 This program only parses source text from stdin with ast.parse(). It never
 imports user modules, evaluates expressions, compiles bytecode, or executes

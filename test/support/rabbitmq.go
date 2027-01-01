@@ -21,8 +21,8 @@ func StartRabbitMQ(ctx context.Context) (*RabbitMQ, error) {
 	startCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
 	const (
-		user     = "fitgpu"
-		password = "fitgpu-test"
+		user     = "gpu_sched_sim"
+		password = "gpu_sched_sim-test"
 	)
 	request := testcontainers.ContainerRequest{
 		Image:        "rabbitmq:4-management",

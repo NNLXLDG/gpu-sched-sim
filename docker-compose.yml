@@ -1,4 +1,4 @@
-name: fitgpu
+name: gpu-sched-sim
 
 services:
   mysql:
@@ -7,14 +7,14 @@ services:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_0900_ai_ci
     environment:
-      MYSQL_DATABASE: ${MYSQL_DATABASE:-fitgpu}
-      MYSQL_USER: ${MYSQL_USER:-fitgpu}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-fitgpu}
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-fitgpu-root}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-gpu_sched_sim}
+      MYSQL_USER: ${MYSQL_USER:-gpu_sched_sim}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-gpu_sched_sim}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-gpu_sched_sim-root}
     ports:
       - "${MYSQL_PORT:-3306}:3306"
     volumes:
-      - fitgpu_mysql_data:/var/lib/mysql
+      - gpu_sched_sim_mysql_data:/var/lib/mysql
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u$$MYSQL_USER -p$$MYSQL_PASSWORD --silent"]
       interval: 5s
@@ -25,13 +25,13 @@ services:
   rabbitmq:
     image: rabbitmq:4-management
     environment:
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-fitgpu}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-fitgpu}
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-gpu_sched_sim}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-gpu_sched_sim}
     ports:
       - "${RABBITMQ_AMQP_PORT:-5672}:5672"
       - "${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
     volumes:
-      - fitgpu_rabbitmq_data:/var/lib/rabbitmq
+      - gpu_sched_sim_rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
@@ -40,5 +40,5 @@ services:
     restart: unless-stopped
 
 volumes:
-  fitgpu_mysql_data:
-  fitgpu_rabbitmq_data:
+  gpu_sched_sim_mysql_data:
+  gpu_sched_sim_rabbitmq_data:

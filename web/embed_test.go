@@ -13,7 +13,7 @@ func TestEmbeddedStaticFrontend(t *testing.T) {
 	defer server.Close()
 	index := get(t, server.URL+"/")
 	for _, expected := range []string{
-		"<title>FitGPU v0.5", `rel="icon" href="data:image/svg+xml`,
+		"<title>gpu-sched-sim v0.5", `rel="icon" href="data:image/svg+xml`,
 		`<script src="/static/app.js"></script>`, `href="/static/styles.css"`,
 	} {
 		if !strings.Contains(index, expected) {

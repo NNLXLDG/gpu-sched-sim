@@ -2,6 +2,7 @@ package messaging
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
@@ -23,33 +24,44 @@ type Topology struct {
 	WakeRoutingKey  string
 }
 
+// DefaultTopologyPrefix keeps default exchanges and queues isolated from other
+// applications sharing the same RabbitMQ virtual host.
+const DefaultTopologyPrefix = "gpu_sched_sim"
+
 func NewTopology(prefix string) Topology {
 	const (
-		exchange        = "fitgpu.analysis"
-		mainQueue       = "fitgpu.analysis.v1"
-		retryQueue      = "fitgpu.analysis.retry.v1"
-		dlx             = "fitgpu.dlx"
-		dlq             = "fitgpu.analysis.dlq"
+		exchange        = "analysis"
+		mainQueue       = "analysis.v1"
+		retryQueue      = "analysis.retry.v1"
+		dlx             = "dlx"
+		dlq             = "analysis.dlq"
 		mainRoutingKey  = "analysis.request"
 		retryRoutingKey = "analysis.retry"
 		deadRoutingKey  = "analysis.dead"
-		wakeExchange    = "fitgpu.scheduler"
-		wakeQueue       = "fitgpu.scheduler.wake.v1"
+		wakeExchange    = "scheduler"
+		wakeQueue       = "scheduler.wake.v1"
 		wakeRoutingKey  = "scheduler.wake"
 	)
+	prefix = strings.TrimSuffix(strings.TrimSpace(prefix), ".")
+	if prefix == "" {
+		prefix = DefaultTopologyPrefix
+	}
+	qualify := func(name string) string {
+		return prefix + "." + name
+	}
 	return Topology{
 		Prefix:          prefix,
-		Exchange:        prefix + exchange,
-		MainQueue:       prefix + mainQueue,
-		RetryQueue:      prefix + retryQueue,
-		DLX:             prefix + dlx,
-		DLQ:             prefix + dlq,
+		Exchange:        qualify(exchange),
+		MainQueue:       qualify(mainQueue),
+		RetryQueue:      qualify(retryQueue),
+		DLX:             qualify(dlx),
+		DLQ:             qualify(dlq),
 		MainRoutingKey:  mainRoutingKey,
 		RetryRoutingKey: retryRoutingKey,
 		DeadRoutingKey:  deadRoutingKey,
 		RetryTTL:        5 * time.Second,
-		WakeExchange:    prefix + wakeExchange,
-		WakeQueue:       prefix + wakeQueue,
+		WakeExchange:    qualify(wakeExchange),
+		WakeQueue:       qualify(wakeQueue),
 		WakeRoutingKey:  wakeRoutingKey,
 	}
 }

@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-const defaultMySQLDSN = "fitgpu:fitgpu@tcp(127.0.0.1:3306)/fitgpu?parseTime=true&loc=UTC&charset=utf8mb4&collation=utf8mb4_0900_ai_ci"
+const defaultMySQLDSN = "gpu_sched_sim:gpu_sched_sim@tcp(127.0.0.1:3306)/gpu_sched_sim?parseTime=true&loc=UTC&charset=utf8mb4&collation=utf8mb4_0900_ai_ci"
 
 type Config struct {
 	HTTPAddr                   string
@@ -47,10 +47,10 @@ type Config struct {
 
 func Load() (Config, error) {
 	cfg := Config{
-		HTTPAddr:                   env("FITGPU_HTTP_ADDR", ":8000"),
-		MySQLDSN:                   env("FITGPU_MYSQL_DSN", defaultMySQLDSN),
-		RabbitMQURL:                env("FITGPU_RABBITMQ_URL", "amqp://fitgpu:fitgpu@127.0.0.1:5672/"),
-		TopologyPrefix:             os.Getenv("FITGPU_TOPOLOGY_PREFIX"),
+		HTTPAddr:                   env("GPU_SCHED_SIM_HTTP_ADDR", ":8000"),
+		MySQLDSN:                   env("GPU_SCHED_SIM_MYSQL_DSN", defaultMySQLDSN),
+		RabbitMQURL:                env("GPU_SCHED_SIM_RABBITMQ_URL", "amqp://gpu_sched_sim:gpu_sched_sim@127.0.0.1:5672/"),
+		TopologyPrefix:             env("GPU_SCHED_SIM_TOPOLOGY_PREFIX", "gpu_sched_sim"),
 		MaxDraftFiles:              128,
 		MaxFileBytes:               2 << 20,
 		MaxTotalBytes:              8 << 20,
@@ -59,111 +59,111 @@ func Load() (Config, error) {
 		AnalyzerPrefetch:           1,
 		AnalyzerMaxRetries:         5,
 		StaticParserTimeout:        5 * time.Second,
-		AIEndpoint:                 os.Getenv("FITGPU_AI_ENDPOINT"),
-		AIAPIKey:                   os.Getenv("FITGPU_AI_API_KEY"),
-		AIModel:                    os.Getenv("FITGPU_AI_MODEL"),
+		AIEndpoint:                 os.Getenv("GPU_SCHED_SIM_AI_ENDPOINT"),
+		AIAPIKey:                   os.Getenv("GPU_SCHED_SIM_AI_API_KEY"),
+		AIModel:                    os.Getenv("GPU_SCHED_SIM_AI_MODEL"),
 		AITimeout:                  30 * time.Second,
-		PythonExecutable:           env("FITGPU_PYTHON", "python3"),
+		PythonExecutable:           env("GPU_SCHED_SIM_PYTHON", "python3"),
 		DefaultGPUMemoryMB:         16384,
 		MaxCandidateGPUs:           3,
 		ExpansionBenefitThreshold:  1.5,
-		NodeID:                     env("FITGPU_NODE_ID", "node-1"),
+		NodeID:                     env("GPU_SCHED_SIM_NODE_ID", "node-1"),
 		BackoffUnit:                time.Second,
 		SkipProtectAfter:           3,
 		RetryAlignment:             0,
 		RetryScanInterval:          time.Second,
 		AllocationRecoveryInterval: 5 * time.Second,
 		DeviceMemoryMB:             24576,
-		DeviceModel:                env("FITGPU_DEVICE_MODEL", "sim-gpu"),
+		DeviceModel:                env("GPU_SCHED_SIM_DEVICE_MODEL", "sim-gpu"),
 		HeartbeatInterval:          2 * time.Second,
 		HealthStaleAfter:           12 * time.Second,
 		HealthStalledAfter:         15 * time.Minute,
 		HealthCheckInterval:        time.Second,
 		UnclaimedTimeout:           60 * time.Second,
 	}
-	if value := os.Getenv("FITGPU_MAX_DRAFT_FILES"); value != "" {
+	if value := os.Getenv("GPU_SCHED_SIM_MAX_DRAFT_FILES"); value != "" {
 		parsed, err := strconv.Atoi(value)
 		if err != nil || parsed <= 0 {
-			return Config{}, fmt.Errorf("FITGPU_MAX_DRAFT_FILES must be a positive integer")
+			return Config{}, fmt.Errorf("GPU_SCHED_SIM_MAX_DRAFT_FILES must be a positive integer")
 		}
 		cfg.MaxDraftFiles = parsed
 	}
-	if value := os.Getenv("FITGPU_MAX_FILE_BYTES"); value != "" {
+	if value := os.Getenv("GPU_SCHED_SIM_MAX_FILE_BYTES"); value != "" {
 		parsed, err := strconv.ParseInt(value, 10, 64)
 		if err != nil || parsed <= 0 {
-			return Config{}, fmt.Errorf("FITGPU_MAX_FILE_BYTES must be a positive integer")
+			return Config{}, fmt.Errorf("GPU_SCHED_SIM_MAX_FILE_BYTES must be a positive integer")
 		}
 		cfg.MaxFileBytes = parsed
 	}
-	if value := os.Getenv("FITGPU_MAX_TOTAL_BYTES"); value != "" {
+	if value := os.Getenv("GPU_SCHED_SIM_MAX_TOTAL_BYTES"); value != "" {
 		parsed, err := strconv.ParseInt(value, 10, 64)
 		if err != nil || parsed <= 0 {
-			return Config{}, fmt.Errorf("FITGPU_MAX_TOTAL_BYTES must be a positive integer")
+			return Config{}, fmt.Errorf("GPU_SCHED_SIM_MAX_TOTAL_BYTES must be a positive integer")
 		}
 		cfg.MaxTotalBytes = parsed
 	}
-	if err := parseDuration("FITGPU_OUTBOX_POLL_INTERVAL", &cfg.OutboxPollInterval); err != nil {
+	if err := parseDuration("GPU_SCHED_SIM_OUTBOX_POLL_INTERVAL", &cfg.OutboxPollInterval); err != nil {
 		return Config{}, err
 	}
-	if err := parsePositiveInt("FITGPU_OUTBOX_BATCH_SIZE", &cfg.OutboxBatchSize); err != nil {
+	if err := parsePositiveInt("GPU_SCHED_SIM_OUTBOX_BATCH_SIZE", &cfg.OutboxBatchSize); err != nil {
 		return Config{}, err
 	}
-	if err := parsePositiveInt("FITGPU_ANALYZER_PREFETCH", &cfg.AnalyzerPrefetch); err != nil {
+	if err := parsePositiveInt("GPU_SCHED_SIM_ANALYZER_PREFETCH", &cfg.AnalyzerPrefetch); err != nil {
 		return Config{}, err
 	}
-	if err := parsePositiveInt("FITGPU_ANALYZER_MAX_RETRIES", &cfg.AnalyzerMaxRetries); err != nil {
+	if err := parsePositiveInt("GPU_SCHED_SIM_ANALYZER_MAX_RETRIES", &cfg.AnalyzerMaxRetries); err != nil {
 		return Config{}, err
 	}
-	if err := parseDuration("FITGPU_STATIC_TIMEOUT", &cfg.StaticParserTimeout); err != nil {
+	if err := parseDuration("GPU_SCHED_SIM_STATIC_TIMEOUT", &cfg.StaticParserTimeout); err != nil {
 		return Config{}, err
 	}
-	if err := parseDuration("FITGPU_AI_TIMEOUT", &cfg.AITimeout); err != nil {
+	if err := parseDuration("GPU_SCHED_SIM_AI_TIMEOUT", &cfg.AITimeout); err != nil {
 		return Config{}, err
 	}
-	if err := parsePositiveInt("FITGPU_DEFAULT_GPU_MEMORY_MB", &cfg.DefaultGPUMemoryMB); err != nil {
+	if err := parsePositiveInt("GPU_SCHED_SIM_DEFAULT_GPU_MEMORY_MB", &cfg.DefaultGPUMemoryMB); err != nil {
 		return Config{}, err
 	}
-	if err := parsePositiveInt("FITGPU_MAX_CANDIDATE_GPUS", &cfg.MaxCandidateGPUs); err != nil {
+	if err := parsePositiveInt("GPU_SCHED_SIM_MAX_CANDIDATE_GPUS", &cfg.MaxCandidateGPUs); err != nil {
 		return Config{}, err
 	}
-	if value := os.Getenv("FITGPU_EXPANSION_BENEFIT_THRESHOLD"); value != "" {
+	if value := os.Getenv("GPU_SCHED_SIM_EXPANSION_BENEFIT_THRESHOLD"); value != "" {
 		parsed, err := strconv.ParseFloat(value, 64)
 		if err != nil || parsed <= 0 {
-			return Config{}, fmt.Errorf("FITGPU_EXPANSION_BENEFIT_THRESHOLD must be positive")
+			return Config{}, fmt.Errorf("GPU_SCHED_SIM_EXPANSION_BENEFIT_THRESHOLD must be positive")
 		}
 		cfg.ExpansionBenefitThreshold = parsed
 	}
-	if err := parseDuration("FITGPU_BACKOFF_UNIT", &cfg.BackoffUnit); err != nil {
+	if err := parseDuration("GPU_SCHED_SIM_BACKOFF_UNIT", &cfg.BackoffUnit); err != nil {
 		return Config{}, err
 	}
-	if err := parsePositiveInt("FITGPU_SKIP_PROTECT_AFTER", &cfg.SkipProtectAfter); err != nil {
+	if err := parsePositiveInt("GPU_SCHED_SIM_SKIP_PROTECT_AFTER", &cfg.SkipProtectAfter); err != nil {
 		return Config{}, err
 	}
-	if err := parseNonNegativeDuration("FITGPU_RETRY_ALIGNMENT", &cfg.RetryAlignment); err != nil {
+	if err := parseNonNegativeDuration("GPU_SCHED_SIM_RETRY_ALIGNMENT", &cfg.RetryAlignment); err != nil {
 		return Config{}, err
 	}
-	if err := parseDuration("FITGPU_RETRY_SCAN_INTERVAL", &cfg.RetryScanInterval); err != nil {
+	if err := parseDuration("GPU_SCHED_SIM_RETRY_SCAN_INTERVAL", &cfg.RetryScanInterval); err != nil {
 		return Config{}, err
 	}
-	if err := parseDuration("FITGPU_ALLOCATION_RECOVERY_INTERVAL", &cfg.AllocationRecoveryInterval); err != nil {
+	if err := parseDuration("GPU_SCHED_SIM_ALLOCATION_RECOVERY_INTERVAL", &cfg.AllocationRecoveryInterval); err != nil {
 		return Config{}, err
 	}
-	if err := parsePositiveInt("FITGPU_DEVICE_MEMORY_MB", &cfg.DeviceMemoryMB); err != nil {
+	if err := parsePositiveInt("GPU_SCHED_SIM_DEVICE_MEMORY_MB", &cfg.DeviceMemoryMB); err != nil {
 		return Config{}, err
 	}
-	if err := parseDuration("FITGPU_HEARTBEAT_INTERVAL", &cfg.HeartbeatInterval); err != nil {
+	if err := parseDuration("GPU_SCHED_SIM_HEARTBEAT_INTERVAL", &cfg.HeartbeatInterval); err != nil {
 		return Config{}, err
 	}
-	if err := parseDuration("FITGPU_HEALTH_STALE_AFTER", &cfg.HealthStaleAfter); err != nil {
+	if err := parseDuration("GPU_SCHED_SIM_HEALTH_STALE_AFTER", &cfg.HealthStaleAfter); err != nil {
 		return Config{}, err
 	}
-	if err := parseDuration("FITGPU_HEALTH_STALLED_AFTER", &cfg.HealthStalledAfter); err != nil {
+	if err := parseDuration("GPU_SCHED_SIM_HEALTH_STALLED_AFTER", &cfg.HealthStalledAfter); err != nil {
 		return Config{}, err
 	}
-	if err := parseDuration("FITGPU_HEALTH_CHECK_INTERVAL", &cfg.HealthCheckInterval); err != nil {
+	if err := parseDuration("GPU_SCHED_SIM_HEALTH_CHECK_INTERVAL", &cfg.HealthCheckInterval); err != nil {
 		return Config{}, err
 	}
-	if err := parseDuration("FITGPU_UNCLAIMED_TIMEOUT", &cfg.UnclaimedTimeout); err != nil {
+	if err := parseDuration("GPU_SCHED_SIM_UNCLAIMED_TIMEOUT", &cfg.UnclaimedTimeout); err != nil {
 		return Config{}, err
 	}
 	return cfg, nil

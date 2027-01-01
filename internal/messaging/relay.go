@@ -100,7 +100,7 @@ func (r *Relay) ProcessOnce(ctx context.Context, publisher *Publisher) (int, err
 			DeliveryMode: amqp.Persistent,
 			MessageId:    message.MessageID,
 			Timestamp:    time.Now().UTC(),
-			AppId:        "fitgpu-relay",
+			AppId:        "gpu-sched-sim-relay",
 			Body:         message.Payload,
 		}
 		if err := publisher.Publish(ctx, r.topology.Exchange, message.RoutingKey, envelope); err != nil {

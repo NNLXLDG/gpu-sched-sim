@@ -125,7 +125,7 @@ func main() {
 			logger.Error("shutdown HTTP server", "error", err)
 		}
 	}()
-	logger.Info("FitGPU API listening", "addr", cfg.HTTPAddr)
+	logger.Info("gpu-sched-sim API listening", "addr", cfg.HTTPAddr)
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}

@@ -90,7 +90,7 @@ func (a *PythonASTAnalyzer) Analyze(ctx context.Context, version *domain.FrozenV
 	if err != nil {
 		return StaticFindings{}, fmt.Errorf("locate python for AST analysis: %w", err)
 	}
-	tempDir, err := os.MkdirTemp("", "fitgpu-ast-*")
+	tempDir, err := os.MkdirTemp("", "gpu-sched-sim-ast-*")
 	if err != nil {
 		return StaticFindings{}, fmt.Errorf("create AST temp directory: %w", err)
 	}

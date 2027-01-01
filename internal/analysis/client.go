@@ -40,7 +40,7 @@ func NewHTTPAnalyzerClient(endpoint, apiKey, model string, timeout time.Duration
 	}
 }
 
-const aiSystemPrompt = `You are the FitGPU code-analysis assistant. Analyze the submitted training code and configuration for memory planning.
+const aiSystemPrompt = `You are the gpu-sched-sim code-analysis assistant. Analyze the submitted training code and configuration for memory planning.
 Return one JSON object only, with these fields when supported by the evidence:
 model, parameters, layers, hidden_size, sequence_length, micro_batch_size, global_batch_size,
 precision, optimizer, parallelism, supports_multi_gpu, fixed_world_size, step_seconds_by_gpu,

@@ -147,7 +147,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
   .metrics-grid { grid-template-columns: 1fr; }
 }
 
-/* ---------- FitGPU v0.5 task/report dashboard ---------- */
+/* ---------- gpu-sched-sim v0.5 task/report dashboard ---------- */
 body { background: radial-gradient(circle at 90% 0%, #e5eef8 0, var(--bg) 38%); }
 .hero code { background: rgba(255,255,255,.14); border-radius: 5px; padding: 1px 5px; }
 .pulse.offline { background: #f19b8f; box-shadow: 0 0 0 4px rgba(241,155,143,.16); }

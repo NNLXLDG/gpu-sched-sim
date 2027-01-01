@@ -99,7 +99,7 @@ func newEnvWithMemory(t *testing.T, clk clock.Clock, rng *scriptedRand, backoffU
 		t: t, db: db, store: store, clock: clk, sched: scheduler.New(store, clk, logger, config),
 		config: config, rng: rng, logger: logger,
 		rabbitURL: rabbitServer.URL,
-		topology:  messaging.NewTopology("fitgpu_phase3_" + randomSuffix(t) + "_"),
+		topology:  messaging.NewTopology("gpu_sched_sim_phase3_" + randomSuffix(t)),
 	}
 	if fake, ok := clk.(*clock.Fake); ok {
 		env.fake = fake

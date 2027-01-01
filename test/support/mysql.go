@@ -28,7 +28,7 @@ type MySQL struct {
 func StartMySQL(ctx context.Context) (*MySQL, error) {
 	startCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
-	const password = "fitgpu-test"
+	const password = "gpu_sched_sim-test"
 	request := testcontainers.ContainerRequest{
 		Image:        "mysql:8.0",
 		ExposedPorts: []string{"3306/tcp"},
@@ -78,7 +78,7 @@ func (m *MySQL) NewDatabase(t *testing.T) *sql.DB {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	name := "fitgpu_test_" + randomSuffix(t)
+	name := "gpu_sched_sim_test_" + randomSuffix(t)
 	address := net.JoinHostPort(m.host, m.port)
 	rootDSN := fmt.Sprintf("root:%s@tcp(%s)/?parseTime=true&loc=UTC&multiStatements=true", m.password, address)
 	root, err := sql.Open("mysql", rootDSN)

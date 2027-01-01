@@ -7,6 +7,8 @@
 
 FitGPU v0.5 是一个**单节点四卡共享 GPU 任务调度与执行监听原型**：Go API 负责状态机、四卡调度、随机退避、健康巡检、SSE 与指标；MySQL 8 是唯一事实来源；RabbitMQ 负责分析消息和跨进程调度唤醒；分析消费端在独立进程中运行；原生 JavaScript 前端直接嵌入 Go 二进制，**不需要前端构建工具**。
 
+![FitGPU v0.5 四卡共享节点浏览器界面](docs/screenshots/phase4-dashboard.png)
+
 > 四个逻辑 GPU：GPU 0 只给候选卡数为 `[1]` 的单卡任务，GPU 1–3 是通用池。GPU 0 没单卡需求时可以空闲；运行中的任务不会被抢占或迁移。平台不执行真实 CUDA kernel，也不连接真实 GPU 节点 Agent。
 
 方案与验收记录：
@@ -16,7 +18,7 @@ FitGPU v0.5 是一个**单节点四卡共享 GPU 任务调度与执行监听原�
 
 ## 快速开始
 
-环境：Docker、Go 1.22+。仓库不需要 Node 构建步骤。
+环境：Docker、Go 1.22+、Python 3（仅用于只读 AST 解析子进程）。仓库不需要 Node 构建步骤。
 
 ```bash
 docker compose up -d
@@ -151,16 +153,13 @@ Content-Type: application/json
 ```bash
 go test -race ./... -count=1
 # 53 个顶层测试全部通过
-
-.venv/bin/pytest -o addopts='' -q
-# 16 passed（旧 FastAPI/SQLite 回归，旧源码未修改）
 ```
 
 Go 集成测试使用真实 MySQL 8.0 与 RabbitMQ 4-management 容器；Go 1.22.12 兼容性见测试报告（本机 macOS 直接构建部分含 `net/http`/cgo 的 Go 1.22 二进制有 `dyld: missing LC_UUID` 平台问题，使用 Go 1.24.2 正常，`-tags netgo` 下 Go 1.22 全量测试通过）。
 
-## 旧实现保留
+## Git 历史与旧 Python 基线
 
-阶段 1–4 没有删除或修改旧 FastAPI/SQLite 服务和旧静态前端。它们仍位于 [app/](app/) 与 [tests/](tests/)，说明见 [技术实现方案](docs/技术实现方案.md)。按约定，待阶段 4 全量验收通过、用户打完 `v0.4-python` 标签后，再统一清理旧 Python 服务端。
+当前工作树已整理为纯 Go 服务端加原生 JS 前端；唯一的 Python 文件是只读 AST 子进程 `internal/analysis/python_ast.py`，它不是旧 FastAPI 服务。旧 FastAPI/SQLite 版本已归档在 Git tag **`v0.4-python`**（提交 `25a9fde`，清理前其回归为 16 passed）和远端历史中，可按需单独取出；当前工作树不再包含旧服务、旧 Python 测试或旧 Python 虚拟环境。
 
 ## 本轮边界
 

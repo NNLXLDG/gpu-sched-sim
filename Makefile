@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 
-.PHONY: up down migrate run-api run-analyzer test test-python fmt vet
+.PHONY: up down migrate run-api run-analyzer test fmt vet
 
 up:
 	docker compose up -d
@@ -19,9 +19,6 @@ run-analyzer:
 
 test:
 	go test -race ./...
-
-test-python:
-	.venv/bin/pytest -o addopts='' -q
 
 fmt:
 	gofmt -w cmd internal test
